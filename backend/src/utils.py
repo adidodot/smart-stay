@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta, timezone
-from functools import lru_cache
 import os
 import time
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from logging import getLogger
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -11,15 +12,13 @@ import cv2
 import httpx
 import jwt
 import numpy as np
-from deepface import DeepFace
-from fastapi import Depends, HTTPException, UploadFile, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy import desc, select
-from logging import getLogger
-
 from config import settings
 from database import DBSession
+from deepface import DeepFace
+from fastapi import Depends, HTTPException, UploadFile, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from models import AccessLog, AccessMethodEnum, Admin
+from sqlalchemy import desc, select
 
 logger = getLogger(__name__)
 
@@ -115,6 +114,7 @@ def extract_embedding(image_data: np.ndarray) -> list[float]:
                 enforce_detection=True,
                 detector_backend=settings.deepface_detector,
                 align=True,
+                anti_spoofing=True,
             ),
         )
 

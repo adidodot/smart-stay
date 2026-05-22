@@ -3,11 +3,11 @@ import { NotificationToast } from "@/components/NotificationToast";
 import { Sidebar } from "@/components/Sidebar";
 import { clearAuthSession, getAuthToken } from "@/lib/auth";
 import {
-  getRealtimeWebSocketUrl,
   isAccessLogCreatedEvent,
+  subscribeRealtimeEvents,
 } from "@/lib/realtime";
 import { ClipboardList, LayoutDashboard, Users } from "lucide-react";
-import { useEffect, useMemo, useState, type FC } from "react";
+import { useEffect, useMemo, useRef, useState, type FC } from "react";
 import {
   Navigate,
   Outlet,
@@ -26,6 +26,7 @@ const AppLayout: FC = () => {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const revalidator = useRevalidator();
+  const revalidateRef = useRef(revalidator.revalidate);
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [hasSession, setHasSession] = useState<boolean | null>(null);
   const [notification, setNotification] = useState<{
@@ -37,6 +38,10 @@ const AppLayout: FC = () => {
     setHasSession(Boolean(getAuthToken()));
   }, []);
 
+  useEffect(() => {
+    revalidateRef.current = revalidator.revalidate;
+  }, [revalidator]);
+
   const activeLabel = useMemo((): string => {
     return NAV_ITEMS.find((item) => item.path === pathname)?.label ?? "Dasbor";
   }, [pathname]);
@@ -47,76 +52,42 @@ const AppLayout: FC = () => {
     const shouldWatch = pathname === "/dasbor" || pathname === "/log-aktivitas";
     if (!shouldWatch) return;
 
-    const wsRef = { current: null as WebSocket | null };
-    let retryCount = 0;
-    let reconnectTimer: number | null = null;
     let notifyTimeout: number | null = null;
+    const unsubscribe = subscribeRealtimeEvents((payload: unknown) => {
+      if (!isAccessLogCreatedEvent(payload)) return;
 
-    const connect = () => {
-      const ws = new WebSocket(getRealtimeWebSocketUrl());
-      wsRef.current = ws;
+      const logData = payload.data as Record<string, unknown>;
+      const granted = Boolean(logData.granted);
+      const method = String(logData.method || "UNKNOWN");
+      const message = granted
+        ? `✓ Akses diterima (${method})`
+        : `✗ Akses ditolak (${method})`;
 
-      ws.addEventListener("open", () => {
-        retryCount = 0;
-        // When connection opens, fetch latest data to catch missed sync
-        revalidator.revalidate();
+      setNotification({
+        message,
+        type: granted ? "success" : "error",
       });
 
-      ws.addEventListener("message", (event) => {
-        try {
-          const payload: unknown = JSON.parse(event.data);
-          if (isAccessLogCreatedEvent(payload)) {
-            const logData = payload.data as Record<string, unknown>;
-            const granted = Boolean(logData.granted);
-            const method = String(logData.method || "UNKNOWN");
-            const message = granted
-              ? `✓ Akses diterima (${method})`
-              : `✗ Akses ditolak (${method})`;
+      if (notifyTimeout) window.clearTimeout(notifyTimeout);
+      notifyTimeout = window.setTimeout(() => {
+        setNotification(null);
+      }, 3000);
 
-            setNotification({
-              message,
-              type: granted ? "success" : "error",
-            });
+      revalidateRef.current();
+    });
 
-            // Auto-hide notification after 3s
-            if (notifyTimeout) window.clearTimeout(notifyTimeout);
-            notifyTimeout = window.setTimeout(() => {
-              setNotification(null);
-            }, 3000);
+    // Initial refresh ketika mulai subscribe.
+    revalidateRef.current();
 
-            revalidator.revalidate();
-          }
-        } catch {
-          // ignore malformed messages
-        }
-      });
-
-      ws.addEventListener("close", () => {
-        // schedule reconnect with exponential backoff
-        retryCount += 1;
-        const delay = Math.min(30000, 500 * 2 ** retryCount);
-        reconnectTimer = window.setTimeout(() => {
-          connect();
-        }, delay) as unknown as number;
-      });
-    };
-
-    connect();
-
-    const onOnline = () => revalidator.revalidate();
+    const onOnline = () => revalidateRef.current();
     window.addEventListener("online", onOnline);
 
     return () => {
       window.removeEventListener("online", onOnline);
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (notifyTimeout) window.clearTimeout(notifyTimeout);
-      try {
-        wsRef.current?.close();
-      } catch {
-        // ignore
-      }
+      unsubscribe();
     };
-  }, [pathname, revalidator]);
+  }, [pathname]);
 
   const handleLogout = () => {
     clearAuthSession();

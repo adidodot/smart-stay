@@ -1,7 +1,3 @@
-import {
-  getRealtimeWebSocketUrl,
-  isAccessLogCreatedEvent,
-} from "@/lib/realtime";
 import { cn } from "@/lib/utils";
 import { AccessMethod, type AccessLog } from "@/types";
 import { ImageIcon } from "lucide-react";
@@ -19,35 +15,6 @@ export const ActivityTable: FC<ActivityTableProps> = ({ accessLogs }) => {
   useEffect(() => {
     setLogs(accessLogs ?? []);
   }, [accessLogs]);
-
-  useEffect(() => {
-    const ws = new WebSocket(getRealtimeWebSocketUrl());
-
-    const onMessage = (ev: MessageEvent) => {
-      try {
-        const payload = JSON.parse(ev.data);
-        if (isAccessLogCreatedEvent(payload)) {
-          const newLog = payload.data as unknown as AccessLog;
-          setLogs((prev) => {
-            // ignore if already present
-            if (prev.some((l) => l.id === newLog.id)) return prev;
-            // Prepend new log and keep list reasonably sized
-            const updated = [newLog, ...prev];
-            return updated.slice(0, 50);
-          });
-        }
-      } catch {
-        // ignore malformed
-      }
-    };
-
-    ws.addEventListener("message", onMessage);
-
-    return () => {
-      ws.removeEventListener("message", onMessage);
-      ws.close();
-    };
-  }, []);
 
   const formatMethod = (method: AccessMethod): string => {
     const methods: Record<AccessMethod, string> = {

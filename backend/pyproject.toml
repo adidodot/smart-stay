@@ -18,6 +18,8 @@ dependencies = [
   "python-multipart",
   "PyJWT",
   "bcrypt",
+  "logfire[fastapi]",
+  "torch",
 ]
 
 [project.optional-dependencies]

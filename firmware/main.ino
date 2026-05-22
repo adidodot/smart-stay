@@ -8,128 +8,112 @@
 #include <WiFi.h>
 #include <Wire.h>
 
-
-// ============================================================================
-// CONFIGURATION
-// ============================================================================
-
 struct AppConfig {
   const char *ssid = "Adi";
   const char *pass = "12345678";
-  const String urlPin            = "http://10.80.224.73:8000/verification/pin";
-  const String urlFace           = "http://10.80.224.73:8000/verification/face";
-  const String urlRfid           = "http://10.80.224.73:8000/verification/rfid";
-  const String urlRfidCapture    = "http://10.80.224.73:8000/verification/rfid/capture";
-  const String urlResidentsCache = "http://10.80.224.73:8000/residents/device/cache";
-  const String urlAccessLogSync  = "http://10.80.224.73:8000/access-logs/sync";
-  const String urlGateStatus     = "http://10.80.224.73:8000/gate/status";
+  const char *apiBaseUrl = "http://172.25.217.73:8000";
 
-  static const uint8_t rfidSda = 5, rfidRst = 4, sck = 18, miso = 19, mosi = 23;
-  static const uint8_t lcdAddr = 0x27, lcdCols = 16, lcdRows = 2;
-  static const uint8_t rows = 4, cols = 4;
-
-  const char    keys[rows][cols]  = {{'1','2','3','A'},{'4','5','6','B'},{'7','8','9','C'},{'*','0','#','D'}};
-  const uint8_t rowPins[rows]     = {13, 12, 14, 27};
-  const uint8_t colPins[cols]     = {26, 25, 33, 32};
-
-  static const uint8_t  buzzerPin = 2, reedSwitchPin = 15, relayPin = 17, doorExitPin = 16;
+  static const uint8_t rfidSda = 5;
+  static const uint8_t rfidRst = 4;
+  static const uint8_t sck = 18;
+  static const uint8_t miso = 19;
+  static const uint8_t mosi = 23;
+  static const uint8_t lcdAddr = 0x27;
+  static const uint8_t lcdCols = 16;
+  static const uint8_t lcdRows = 2;
+  static const uint8_t rows = 4;
+  static const uint8_t cols = 4;
+  static const uint8_t buzzerPin = 2;
+  static const uint8_t reedSwitchPin = 15;
+  static const uint8_t relayPin = 17;
+  static const uint8_t doorExitPin = 16;
   static const uint16_t doorOpenLimit = 10000;
+
+  const char keys[rows][cols] = {
+    {'1', '2', '3', 'A'},
+    {'4', '5', '6', 'B'},
+    {'7', '8', '9', 'C'},
+    {'*', '0', '#', 'D'}
+  };
+  const uint8_t rowPins[rows] = {13, 12, 14, 27};
+  const uint8_t colPins[cols] = {26, 25, 33, 32};
+
+  String urlHealth() const { return String(apiBaseUrl) + "/health"; }
+  String urlResidentsCache() const { return String(apiBaseUrl) + "/residents/device/cache"; }
+  String urlFace() const { return String(apiBaseUrl) + "/verification/face"; }
+  String urlRfidCapture() const { return String(apiBaseUrl) + "/verification/rfid/capture"; }
+  String urlAccessLogSync() const { return String(apiBaseUrl) + "/access-logs/sync"; }
+  String urlGateStatus() const { return String(apiBaseUrl) + "/gate/status"; }
 };
-
-
-// ============================================================================
-// DATA STRUCTURES
-// ============================================================================
 
 struct ResidentCacheItem {
   String residentId;
   String rfidCode;
   String pin;
+  String roomNumber;
 };
 
 struct OfflineLogItem {
-  int    sourceLogId = 0;
+  int sourceLogId = 0;
   String residentId;
   String method;
-  bool   granted    = false;
-  int    similarity = 0;
+  bool granted = false;
+  int similarity = 0;
 };
-
-
-// ============================================================================
-// GLOBAL STATE
-// ============================================================================
 
 AppConfig config;
 LiquidCrystal_I2C lcd(config.lcdAddr, config.lcdCols, config.lcdRows);
-MFRC522   mfrc522(config.rfidSda, config.rfidRst);
-Keypad    keypad = Keypad(makeKeymap(config.keys), (byte *)config.rowPins, (byte *)config.colPins, config.rows, config.cols);
+MFRC522 mfrc522(config.rfidSda, config.rfidRst);
+Keypad keypad = Keypad(makeKeymap(config.keys), (byte *)config.rowPins, (byte *)config.colPins, config.rows, config.cols);
 Preferences prefs;
 
 static const uint8_t maxResidentCache = 32;
-static const uint8_t maxPendingLogs   = 24;
+static const uint8_t maxPendingLogs = 24;
 
 ResidentCacheItem residentCache[maxResidentCache];
-uint8_t           residentCacheCount = 0;
-
+uint8_t residentCacheCount = 0;
 OfflineLogItem pendingLogs[maxPendingLogs];
-uint8_t        pendingLogCount  = 0;
-int            nextOfflineLogId = 1;
+uint8_t pendingLogCount = 0;
+int nextOfflineLogId = 1;
 
-String currentInputPin      = "";
-String deviceId             = "";
-bool   isAccessGranted      = false;
-bool   isBuzzerAlarmActive  = false;
-bool   serverOnline         = false;
-bool   isRfidCaptureMode    = false;
+String currentInputPin;
+String deviceId;
+bool isAccessGranted = false;
+bool isBuzzerAlarmActive = false;
+bool serverOnline = false;
+bool isRfidCaptureMode = false;
+bool pendingGateUpdate = false;
+bool pendingGateLocked = true;
+bool lastKnownBackendGateLocked = true;
+bool hasKnownBackendGateState = false;
 
-unsigned long doorOpenedTime        = 0;
-unsigned long lastServerCheck       = 0;
-unsigned long lastSyncAttempt       = 0;
-unsigned long rfidCaptureStartedAt  = 0;
+unsigned long doorOpenedTime = 0;
+unsigned long lastServerCheck = 0;
+unsigned long lastSyncAttempt = 0;
+unsigned long rfidCaptureStartedAt = 0;
+unsigned long lastGateSyncCheck = 0;
 
-
-// ============================================================================
-// FORWARD DECLARATIONS
-// ============================================================================
-
-void saveResidentCache();
-void savePendingLogs();
-bool syncPendingLogsToServer();
-void showReadyState();
-
-
-// ============================================================================
-// UTILITIES
-// ============================================================================
-
-/**
- * Pads or truncates a string to exactly `width` characters.
- */
-String padDisplay(String text, uint8_t width = 16) {
-  while (text.length() < width) text += " ";
+static String padDisplay(String text, uint8_t width = 16) {
+  text.trim();
+  while (text.length() < width) text += ' ';
   if (text.length() > width) text = text.substring(0, width);
   return text;
 }
 
-/**
- * Normalizes a string: trim whitespace and convert to uppercase.
- */
-String normalizeValue(String value) {
+static String normalizeValue(String value) {
   value.trim();
   value.toUpperCase();
   return value;
 }
 
-/**
- * Splits a pipe-delimited record into `partCount` parts.
- * Returns false if the record has fewer separators than expected.
- */
-bool splitRecord(const String &record, String parts[], uint8_t partCount) {
+static bool splitRecord(const String &record, String parts[], uint8_t partCount) {
   int start = 0;
   for (uint8_t i = 0; i < partCount; i++) {
     int sep = record.indexOf('|', start);
-    if (i == partCount - 1) { parts[i] = record.substring(start); return true; }
+    if (i == partCount - 1) {
+      parts[i] = record.substring(start);
+      return true;
+    }
     if (sep < 0) return false;
     parts[i] = record.substring(start, sep);
     start = sep + 1;
@@ -137,187 +121,154 @@ bool splitRecord(const String &record, String parts[], uint8_t partCount) {
   return true;
 }
 
-/**
- * Generates a unique device ID based on the ESP32 eFuse MAC address.
- */
-String makeDeviceId() {
+static String makeDeviceId() {
   uint64_t mac = ESP.getEfuseMac();
   char buf[24];
   snprintf(buf, sizeof(buf), "esp32-%04X%08X", (uint16_t)(mac >> 32), (uint32_t)mac);
   return String(buf);
 }
 
+static String sanitizeForJson(String value) {
+  value.replace("\\", "\\\\");
+  value.replace("\"", "\\\"");
+  value.replace("\n", "");
+  value.replace("\r", "");
+  return value;
+}
 
-// ============================================================================
-// DISPLAY & BUZZER
-// ============================================================================
-
-/**
- * Clears the LCD and writes up to two lines of text.
- */
-void display(const char *line1, const char *line2 = nullptr) {
+static void display(const char *line1, const char *line2 = nullptr) {
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print(padDisplay(String(line1)));
-  if (line2) {
+  if (line2 != nullptr) {
     lcd.setCursor(0, 1);
     lcd.print(padDisplay(String(line2)));
   }
 }
 
-/**
- * Beeps the buzzer `repeat` times, each lasting `durationMs` ms,
- * with `gap` ms between beeps.
- */
-void triggerBuzzer(uint16_t durationMs, uint8_t repeat, uint16_t gap = 100) {
+static void showReadyState();
+
+static void showTemporaryMessage(const char *line1, const char *line2 = nullptr, uint16_t holdMs = 800) {
+  display(line1, line2);
+  delay(holdMs);
+  showReadyState();
+}
+
+static void triggerBuzzer(uint16_t durationMs, uint8_t repeat, uint16_t gap = 100) {
   for (uint8_t i = 0; i < repeat; i++) {
     digitalWrite(config.buzzerPin, HIGH);
     delay(durationMs);
     digitalWrite(config.buzzerPin, LOW);
-    if (i < repeat - 1) delay(gap);
+    if (i + 1 < repeat) delay(gap);
   }
 }
 
-/**
- * Shows the idle/ready state on the LCD based on current system state.
- */
-void showReadyState() {
-  if (isRfidCaptureMode) {
-    display("RFID CAPTURE", "Tap kartu sekarang");
-    return;
-  }
-  bool doorIsOpen = isAccessGranted || digitalRead(config.reedSwitchPin) == HIGH;
-  display(doorIsOpen ? "KUNCI: TERBUKA" : "KUNCI: TERKUNCI",
-          serverOnline ? "A:FACE" : "B:PIN C:CLEAR");
+static void setRelay(bool isLocked) {
+  digitalWrite(config.relayPin, isLocked ? HIGH : LOW);
 }
 
+static int httpPostJson(const String &url, const String &body, String *response = nullptr, int timeoutMs = 5000) {
+  HTTPClient http;
+  http.setTimeout(timeoutMs);
+  if (!http.begin(url)) return -1;
+  http.addHeader("Content-Type", "application/json");
+  int code = http.POST(body);
+  if (response != nullptr) *response = (code > 0) ? http.getString() : "";
+  http.end();
+  return code;
+}
 
-// ============================================================================
-// SERVER STATE
-// ============================================================================
+static int httpPatchJson(const String &url, const String &body, int timeoutMs = 3000) {
+  HTTPClient http;
+  http.setTimeout(timeoutMs);
+  if (!http.begin(url)) return -1;
+  http.addHeader("Content-Type", "application/json");
+  int code = http.sendRequest("PATCH", body);
+  http.end();
+  return code;
+}
 
-void setServerOffline() { serverOnline = false; }
-void setServerOnline()  { serverOnline = true;  }
+static int httpGetJson(const String &url, String *response = nullptr, int timeoutMs = 3000) {
+  HTTPClient http;
+  http.setTimeout(timeoutMs);
+  if (!http.begin(url)) return -1;
+  int code = http.GET();
+  if (response != nullptr) *response = (code > 0) ? http.getString() : "";
+  http.end();
+  return code;
+}
 
-/**
- * Checks whether WiFi is connected; shows an error and beeps if not.
- */
-bool isNetworkReady() {
+static bool isNetworkReady() {
   if (WiFi.status() != WL_CONNECTED) {
-    display("WiFi TERPUTUS");
-    triggerBuzzer(1000, 1);
+    display("WiFi terputus");
+    triggerBuzzer(600, 1);
     return false;
   }
   return true;
 }
 
-
-// ============================================================================
-// RESIDENT CACHE — STORAGE
-// ============================================================================
-
-/**
- * Parses a newline-delimited text payload into the resident cache array.
- * Expected line format: residentId|rfidCode|pin|dummy
- */
-void loadResidentCacheFromText(String payload) {
+static void loadResidentCacheFromText(String payload) {
   residentCacheCount = 0;
   payload.replace("\r", "");
   payload.trim();
 
   int start = 0;
   while (start < (int)payload.length() && residentCacheCount < maxResidentCache) {
-    int    end  = payload.indexOf('\n', start);
+    int end = payload.indexOf('\n', start);
     String line = (end >= 0) ? payload.substring(start, end) : payload.substring(start);
     line.trim();
-
     if (line.length() > 0) {
       String parts[4];
       if (splitRecord(line, parts, 4)) {
         residentCache[residentCacheCount].residentId = parts[0];
-        residentCache[residentCacheCount].rfidCode   = normalizeValue(parts[1]);
-        residentCache[residentCacheCount].pin        = parts[2];
+        residentCache[residentCacheCount].rfidCode = normalizeValue(parts[1]);
+        residentCache[residentCacheCount].pin = parts[2];
+        residentCache[residentCacheCount].roomNumber = parts[3];
         residentCacheCount++;
       }
     }
-
     if (end < 0) break;
     start = end + 1;
   }
 }
 
-void loadResidentCacheFromPrefs() {
-  String raw = prefs.getString("resident_cache", "");
-  if (raw.length() > 0) loadResidentCacheFromText(raw);
-}
-
-void saveResidentCache() {
-  String raw = "";
+static void saveResidentCache() {
+  String raw;
   for (uint8_t i = 0; i < residentCacheCount; i++) {
-    if (i > 0) raw += "\n";
-    raw += residentCache[i].residentId + "|" +
-           residentCache[i].rfidCode   + "|" +
-           residentCache[i].pin        + "|0";
+    if (i > 0) raw += '\n';
+    raw += residentCache[i].residentId + "|" + residentCache[i].rfidCode + "|" + residentCache[i].pin + "|" + residentCache[i].roomNumber;
   }
   prefs.putString("resident_cache", raw);
 }
 
-
-// ============================================================================
-// OFFLINE LOG — STORAGE
-// ============================================================================
-
-void loadPendingLogsFromPrefs() {
-  pendingLogCount = 0;
-  String raw = prefs.getString("pending_logs", "");
-  raw.replace("\r", "");
-  raw.trim();
-
-  int start = 0;
-  while (start < (int)raw.length() && pendingLogCount < maxPendingLogs) {
-    int    end  = raw.indexOf('\n', start);
-    String line = (end >= 0) ? raw.substring(start, end) : raw.substring(start);
-    line.trim();
-
-    if (line.length() > 0) {
-      String parts[5];
-      if (splitRecord(line, parts, 5)) {
-        pendingLogs[pendingLogCount].sourceLogId = parts[0].toInt();
-        pendingLogs[pendingLogCount].residentId  = parts[1];
-        pendingLogs[pendingLogCount].method      = parts[2];
-        pendingLogs[pendingLogCount].granted     = (parts[3] == "1");
-        pendingLogs[pendingLogCount].similarity  = parts[4].toInt();
-        pendingLogCount++;
-      }
-    }
-
-    if (end < 0) break;
-    start = end + 1;
-  }
-
-  nextOfflineLogId = prefs.getInt("next_log_id", 1);
-  if (nextOfflineLogId < 1) nextOfflineLogId = 1;
-}
-
-void savePendingLogs() {
-  String raw = "";
+static void savePendingLogs() {
+  String raw;
   for (uint8_t i = 0; i < pendingLogCount; i++) {
-    if (i > 0) raw += "\n";
-    raw += String(pendingLogs[i].sourceLogId) + "|" +
-           pendingLogs[i].residentId          + "|" +
-           pendingLogs[i].method              + "|" +
-           (pendingLogs[i].granted ? "1" : "0") + "|" +
-           String(pendingLogs[i].similarity);
+    if (i > 0) raw += '\n';
+    raw += String(pendingLogs[i].sourceLogId) + "|" + pendingLogs[i].residentId + "|" + pendingLogs[i].method + "|" + (pendingLogs[i].granted ? "1" : "0") + "|" + String(pendingLogs[i].similarity);
   }
   prefs.putString("pending_logs", raw);
   prefs.putInt("next_log_id", nextOfflineLogId);
 }
 
-/**
- * Appends a new log entry to the pending queue.
- * Drops the oldest entry if the queue is full.
- */
-void enqueueOfflineLog(const String &residentId, const String &method, bool granted, int similarity) {
+static void savePendingGateStatus() {
+  String v = pendingGateUpdate ? "1|" + String(pendingGateLocked ? "1" : "0") : "0|0";
+  prefs.putString("pending_gate", v);
+}
+
+static void loadPendingGateStatus() {
+  String v = prefs.getString("pending_gate", "0|0");
+  int sep = v.indexOf('|');
+  if (sep < 0) {
+    pendingGateUpdate = false;
+    pendingGateLocked = true;
+    return;
+  }
+  pendingGateUpdate = (v.substring(0, sep) == "1");
+  pendingGateLocked = (v.substring(sep + 1) == "1");
+}
+
+static void enqueueOfflineLog(const String &residentId, const String &method, bool granted, int similarity) {
   if (pendingLogCount >= maxPendingLogs) {
     for (uint8_t i = 1; i < pendingLogCount; i++) pendingLogs[i - 1] = pendingLogs[i];
     pendingLogCount--;
@@ -327,278 +278,228 @@ void enqueueOfflineLog(const String &residentId, const String &method, bool gran
   savePendingLogs();
 }
 
-
-// ============================================================================
-// RESIDENT LOOKUP
-// ============================================================================
-
-bool findResidentByPin(const String &pin, ResidentCacheItem &out) {
-  for (uint8_t i = 0; i < residentCacheCount; i++) {
-    if (residentCache[i].pin == pin) { out = residentCache[i]; return true; }
+static void showReadyState() {
+  if (isRfidCaptureMode) {
+    display("Mode RFID", "Tempel kartu");
+    return;
   }
-  return false;
-}
 
-bool findResidentByRfid(const String &uid, ResidentCacheItem &out) {
-  String normalized = normalizeValue(uid);
-  if (normalized.length() == 0) return false;
-  for (uint8_t i = 0; i < residentCacheCount; i++) {
-    if (residentCache[i].rfidCode.length() > 0 && residentCache[i].rfidCode == normalized) {
-      out = residentCache[i];
-      return true;
-    }
+  bool doorIsOpen = isAccessGranted || digitalRead(config.reedSwitchPin) == HIGH;
+  if (doorIsOpen) {
+    display("Kunci: Terbuka");
+  } else {
+    display("Kunci: Terkunci", serverOnline ? "A: Wajah" : "B: PIN RFID");
   }
-  return false;
 }
 
+static void fetchResidentCacheFromServer() {
+  if (WiFi.status() != WL_CONNECTED) return;
 
-// ============================================================================
-// ACCESS CONTROL — GRANT / DENY
-// ============================================================================
+  String payload;
+  int code = -1;
+  {
+    HTTPClient http;
+    http.setTimeout(5000);
+    if (!http.begin(config.urlResidentsCache())) return;
+    code = http.GET();
+    payload = (code == 200) ? http.getString() : "";
+    http.end();
+  }
 
-void grantLocalAccess(const String &line2) {
-  isAccessGranted = true;
-  digitalWrite(config.relayPin, LOW);
-  display("AKSES DISETUJUI", line2.c_str());
-  triggerBuzzer(200, 3, 100);
-}
-
-void denyLocalAccess(const String &line2) {
-  display("AKSES DITOLAK", line2.c_str());
-  triggerBuzzer(800, 2, 150);
-}
-
-
-// ============================================================================
-// NETWORK — HTTP HELPERS
-// ============================================================================
-
-/**
- * Fetches resident cache from the server and refreshes local storage.
- * Returns true on success (HTTP 200 with non-empty body).
- */
-bool fetchResidentCacheFromServer() {
-  if (WiFi.status() != WL_CONNECTED) return false;
-  HTTPClient http;
-  http.setTimeout(5000);
-  http.begin(config.urlResidentsCache);
-  int    code    = http.GET();
-  String payload = (code == 200) ? http.getString() : "";
-  http.end();
   if (code == 200 && payload.length() > 0) {
     loadResidentCacheFromText(payload);
     saveResidentCache();
-    return true;
   }
-  return false;
 }
 
-/**
- * Sends the pending offline log queue to the server in a single batch request.
- * Clears the queue on success (HTTP 200).
- */
-bool syncPendingLogsToServer() {
+static bool syncPendingLogsToServer() {
   if (!serverOnline || pendingLogCount == 0 || WiFi.status() != WL_CONNECTED) return false;
 
   String payload = "{\"items\":[";
   for (uint8_t i = 0; i < pendingLogCount; i++) {
-    if (i > 0) payload += ",";
-    payload += "{\"source_device_id\":\"" + deviceId + "\",";
-    payload += "\"source_log_id\":"        + String(pendingLogs[i].sourceLogId)             + ",";
-    payload += "\"resident_id\":"          + (pendingLogs[i].residentId.length() > 0 ? "\"" + pendingLogs[i].residentId + "\"" : "null") + ",";
-    payload += "\"method\":\""             + pendingLogs[i].method                          + "\",";
-    payload += "\"granted\":"              + (pendingLogs[i].granted ? "true" : "false")    + ",";
-    payload += "\"similarity\":"           + String(pendingLogs[i].similarity)              + ",";
+    if (i > 0) payload += ',';
+    String safeResidentId = sanitizeForJson(pendingLogs[i].residentId);
+    String safeMethod = sanitizeForJson(pendingLogs[i].method);
+
+    payload += "{\"source_device_id\":\"" + sanitizeForJson(deviceId) + "\",";
+    payload += "\"source_log_id\":" + String(pendingLogs[i].sourceLogId) + ",";
+    payload += "\"resident_id\":" + (safeResidentId.length() > 0 ? "\"" + safeResidentId + "\"" : "null") + ",";
+    payload += "\"method\":\"" + safeMethod + "\",";
+    payload += "\"granted\":" + String(pendingLogs[i].granted ? "true" : "false") + ",";
+    payload += "\"similarity\":" + String(pendingLogs[i].similarity) + ",";
     payload += "\"image_path\":null}";
   }
   payload += "]}";
 
-  HTTPClient http;
-  http.begin(config.urlAccessLogSync);
-  http.addHeader("Content-Type", "application/json");
-  http.setTimeout(5000);
-  int    code     = http.POST(payload);
-  String response = (code > 0) ? http.getString() : "";
-  http.end();
-
+  String response;
+  int code = httpPostJson(config.urlAccessLogSync(), payload, &response, 5000);
   if (code == 200) {
     pendingLogCount = 0;
     savePendingLogs();
     return true;
   }
 
-  if (code <= 0 || response.indexOf("failed") >= 0) setServerOffline();
   return false;
 }
 
-/**
- * Reports the gate lock/unlock status to the server and drives the relay accordingly.
- */
-void updateGateStatus(bool isLocked) {
-  if (!isNetworkReady()) return;
-  digitalWrite(config.relayPin, isLocked ? HIGH : LOW);
-  HTTPClient http;
-  http.begin(config.urlGateStatus);
-  http.addHeader("Content-Type", "application/json");
-  http.setTimeout(3000);
-  http.PATCH("{\"is_locked\": " + String(isLocked ? "true" : "false") + "}");
-  http.end();
-}
-
-/**
- * Sends a captured RFID UID to the backend for registration.
- */
-bool sendCapturedRfidToBackend(const String &uid) {
-  if (WiFi.status() != WL_CONNECTED) { setServerOffline(); return false; }
-  HTTPClient http;
-  http.begin(config.urlRfidCapture);
-  http.addHeader("Content-Type", "application/json");
-  http.setTimeout(5000);
-  int code = http.POST("{\"rfid_code\": \"" + normalizeValue(uid) + "\"}");
-  http.end();
-  return (code == 200);
-}
-
-/**
- * Refreshes server connectivity by fetching the resident cache.
- * If successful, also attempts to sync any pending offline logs.
- */
-void refreshServerState() {
-  if (WiFi.status() != WL_CONNECTED) { setServerOffline(); return; }
-  if (fetchResidentCacheFromServer()) {
-    setServerOnline();
-    if (pendingLogCount > 0) syncPendingLogsToServer();
-  } else {
-    setServerOffline();
+static bool updateGateStatus(bool isLocked) {
+  if (!isNetworkReady()) {
+    pendingGateUpdate = true;
+    pendingGateLocked = isLocked;
+    savePendingGateStatus();
+    return false;
   }
+
+  String body = String("{\"is_locked\":") + (isLocked ? "true" : "false") + "}";
+  int code = httpPatchJson(config.urlGateStatus(), body, 3000);
+  if (code == 200) {
+    pendingGateUpdate = false;
+    savePendingGateStatus();
+    return true;
+  }
+
+  // queue for retry
+  pendingGateUpdate = true;
+  pendingGateLocked = isLocked;
+  savePendingGateStatus();
+  return false;
 }
 
+static void syncGateStatusFromServer() {
+  if (!serverOnline || WiFi.status() != WL_CONNECTED) return;
 
-// ============================================================================
-// RFID CAPTURE MODE
-// ============================================================================
+  String payload;
+  int code = httpGetJson(config.urlGateStatus(), &payload, 3000);
+  if (code != 200) return;
 
-void startRfidCaptureMode() {
-  isRfidCaptureMode      = true;
-  rfidCaptureStartedAt   = millis();
-  currentInputPin        = "";
-  display("BACA RFID", "Tap kartu...");
-}
+  bool locked = payload.indexOf("\"locked\":true") >= 0;
+  bool changed = !hasKnownBackendGateState || locked != lastKnownBackendGateLocked;
 
-void stopRfidCaptureMode(const char *line1 = nullptr, const char *line2 = nullptr) {
-  isRfidCaptureMode    = false;
-  rfidCaptureStartedAt = 0;
-  if (line1) { display(line1, line2); delay(1200); }
+  hasKnownBackendGateState = true;
+  lastKnownBackendGateLocked = locked;
+
+  if (!changed) return;
+
+  setRelay(locked);
+  isAccessGranted = !locked;
   showReadyState();
 }
 
+static void refreshServerState() {
+  if (WiFi.status() != WL_CONNECTED) return;
 
-// ============================================================================
-// VERIFICATION — ONLINE (FACE) & OFFLINE (PIN / RFID)
-// ============================================================================
+  String payload;
+  int code = -1;
+  {
+    HTTPClient http;
+    http.setTimeout(3000);
+    if (!http.begin(config.urlHealth())) return;
+    code = http.GET();
+    payload = (code > 0) ? http.getString() : "";
+    http.end();
+  }
 
-void verifyFaceOnline() {
-  display("Verifikasi Wajah");
-  if (!isNetworkReady()) { setServerOffline(); return; }
+  if (code == 200 && payload.indexOf("\"status\":\"ok\"") >= 0) {
+    serverOnline = true;
+    fetchResidentCacheFromServer();
+    syncGateStatusFromServer();
+  } else {
+    serverOnline = false;
+  }
+}
 
-  HTTPClient http;
-  http.begin(config.urlFace);
-  http.addHeader("Content-Type", "application/json");
-  http.setTimeout(5000);
-  int    code    = http.POST("{}");
-  String payload = (code > 0) ? http.getString() : "";
-  http.end();
+static void stopRfidCaptureMode(const char *line1 = nullptr, const char *line2 = nullptr) {
+  isRfidCaptureMode = false;
+  rfidCaptureStartedAt = 0;
+  if (line1 != nullptr) {
+    showTemporaryMessage(line1, line2, 1200);
+    return;
+  }
+  showReadyState();
+}
 
-  if (code <= 0) { setServerOffline(); showReadyState(); return; }
+static void verifyFaceOnline() {
+  display("Verifikasi wajah", "Mohon tunggu");
+  if (!isNetworkReady()) {
+    showReadyState();
+    return;
+  }
+
+  String payload;
+  int code = httpPostJson(config.urlFace(), "{}", &payload, 5000);
+  if (code <= 0) {
+    display("Koneksi gagal", "Coba lagi");
+    triggerBuzzer(250, 2, 80);
+    delay(1800);
+    showReadyState();
+    return;
+  }
+
+  if (code >= 500) {
+    display("Masalah server", "Coba lagi");
+    triggerBuzzer(250, 2, 80);
+    delay(1800);
+    showReadyState();
+    return;
+  }
+
+  if (code != 200) {
+    display("Verifikasi gagal", "Coba lagi");
+    triggerBuzzer(250, 2, 80);
+    delay(1800);
+    showReadyState();
+    return;
+  }
 
   String compact = payload;
   compact.replace(" ", "");
-
   if (compact.indexOf("\"granted\":true") >= 0) {
     isAccessGranted = true;
-    display("AKSES DISETUJUI", "Wajah OK");
-    triggerBuzzer(200, 3, 100);
+    setRelay(false);
+    display("Kunci: Terbuka", "Silahkan masuk");
+    triggerBuzzer(180, 3, 80);
     updateGateStatus(false);
   } else {
-    display("AKSES DITOLAK", "Wajah tidak cocok");
-    triggerBuzzer(800, 2, 150);
+    display("Akses ditolak", "Wajah tidak cocok");
+    triggerBuzzer(700, 2, 120);
   }
 
-  delay(2000);
+  delay(1800);
   showReadyState();
 }
 
-void verifyPinOffline(const String &pin) {
-  ResidentCacheItem resident;
-  if (findResidentByPin(pin, resident)) {
-    enqueueOfflineLog(resident.residentId, "PIN", true, 100);
-    grantLocalAccess("PIN OK");
-  } else {
-    enqueueOfflineLog("", "PIN", false, 0);
-    denyLocalAccess("PIN salah");
-  }
-  delay(800);
-  showReadyState();
-}
-
-void verifyRFIDOffline(const String &uid) {
-  String normalized = normalizeValue(uid);
-  if (normalized.length() == 0) { showReadyState(); return; }
-
-  ResidentCacheItem resident;
-  if (findResidentByRfid(normalized, resident)) {
-    enqueueOfflineLog(resident.residentId, "RFID", true, 100);
-    grantLocalAccess("RFID OK");
-  } else {
-    enqueueOfflineLog("", "RFID", false, 0);
-    denyLocalAccess("Kartu tidak dikenal");
-  }
-  delay(800);
-  showReadyState();
-}
-
-
-// ============================================================================
-// HARDWARE MONITORS — GATE, KEYPAD, RFID, EXIT BUTTON
-// ============================================================================
-
-/**
- * Monitors the reed switch to detect door open/close events,
- * and activates the alarm buzzer if the door stays open too long.
- */
-void monitorGate() {
-  static int           lastState     = -1;
+static void monitorGate() {
+  static int lastState = -1;
   static unsigned long alarmStartTime = 0;
-
-  bool doorIsOpen = (digitalRead(config.reedSwitchPin) == HIGH);
+  bool doorIsOpen = digitalRead(config.reedSwitchPin) == HIGH;
 
   if ((int)doorIsOpen != lastState) {
     lastState = (int)doorIsOpen;
-
     if (doorIsOpen) {
-      display("PINTU TERBUKA");
+      display("Pintu terbuka");
       doorOpenedTime = millis();
       isAccessGranted = false;
-      alarmStartTime  = 0;
-    } else {
-      doorOpenedTime     = 0;
-      isBuzzerAlarmActive = false;
+      alarmStartTime = 0;
       digitalWrite(config.buzzerPin, LOW);
+    } else {
+      doorOpenedTime = 0;
+      isBuzzerAlarmActive = false;
+      alarmStartTime = 0;
+      digitalWrite(config.buzzerPin, LOW);
+      setRelay(true);
       if (!isAccessGranted) {
-        display("PINTU TERKUNCI");
+        display("Kunci: Terkunci");
         updateGateStatus(true);
-        delay(400);
+        delay(500);
         showReadyState();
       }
     }
   }
 
-  if (doorIsOpen && doorOpenedTime > 0 && !isBuzzerAlarmActive) {
-    if (millis() - doorOpenedTime > config.doorOpenLimit) {
-      isBuzzerAlarmActive = true;
-      alarmStartTime      = millis();
-      display("ALARM! TUTUP!!");
-    }
+  if (doorIsOpen && doorOpenedTime > 0 && !isBuzzerAlarmActive && millis() - doorOpenedTime > config.doorOpenLimit) {
+    isBuzzerAlarmActive = true;
+    alarmStartTime = millis();
+    display("Alarm!", "Tutup pintu");
   }
 
   if (isBuzzerAlarmActive && alarmStartTime > 0) {
@@ -610,183 +511,274 @@ void monitorGate() {
   }
 }
 
-/**
- * Handles keypad input for PIN entry, face verification trigger,
- * RFID capture mode, and PIN clear.
- */
-void handleKeypad() {
+static void handleKeypad() {
   if (isAccessGranted || digitalRead(config.reedSwitchPin) == HIGH) return;
 
   char key = keypad.getKey();
   if (!key) return;
 
-  triggerBuzzer(50, 1);
+  triggerBuzzer(40, 1);
 
-  if (key == 'D' && !isRfidCaptureMode) { startRfidCaptureMode(); return; }
+  if (key == 'D' && !isRfidCaptureMode) {
+    if (serverOnline) {
+      isRfidCaptureMode = true;
+      rfidCaptureStartedAt = millis();
+      currentInputPin = "";
+      display("Mode RFID", "Tempel kartu");
+    } else {
+      showTemporaryMessage("Mode offline", "D hanya online");
+    }
+    return;
+  }
 
-  if (isRfidCaptureMode) {
-    if (key == 'C') { display("BATAL", "Capture dibatalkan"); delay(300); stopRfidCaptureMode(); }
-    else              { display("RFID CAPTURE", "Tekan C untuk batal"); }
+    if (isRfidCaptureMode) {
+    if (key == 'C') {
+      display("Batal", "Pembacaan batal");
+      delay(400);
+      stopRfidCaptureMode();
+    } else {
+      display("Mode RFID", "Tekan C batal");
+    }
     return;
   }
 
   if (serverOnline) {
-    if (key == 'A') { currentInputPin = ""; verifyFaceOnline(); }
-    else            { display("SERVER ONLINE", "FACE ONLY"); delay(400); showReadyState(); }
+    if (key == 'A') {
+      currentInputPin = "";
+      verifyFaceOnline();
+    } else {
+      showTemporaryMessage("Server online", "A: Wajah");
+    }
     return;
   }
 
   if (key == 'A') {
     currentInputPin = "";
-    display("FACE OFFLINE", "PIN RFID READY");
-    delay(400);
-    showReadyState();
+    showTemporaryMessage("Mode offline", "B: PIN RFID");
   } else if (key == 'B') {
     if (currentInputPin.length() >= 4) {
-      verifyPinOffline(currentInputPin);
+      String pinToVerify = currentInputPin;
+      currentInputPin = "";
+      ResidentCacheItem resident;
+      bool found = false;
+      for (uint8_t i = 0; i < residentCacheCount; i++) {
+        if (residentCache[i].pin == pinToVerify) {
+          resident = residentCache[i];
+          found = true;
+          break;
+        }
+      }
+
+      if (found) {
+        enqueueOfflineLog(resident.residentId, "PIN", true, 100);
+        isAccessGranted = true;
+        setRelay(false);
+        display("Kunci: Terbuka", "PIN diterima");
+        triggerBuzzer(180, 3, 80);
+      } else {
+        enqueueOfflineLog("", "PIN", false, 0);
+        display("Akses ditolak", "PIN salah");
+        triggerBuzzer(700, 2, 120);
+      }
+      delay(1200);
+      showReadyState();
     } else {
-      display("PIN minimal 4");
-      triggerBuzzer(300, 1);
-      delay(400);
+      display("PIN 4 digit");
+      triggerBuzzer(250, 1);
+      delay(500);
       showReadyState();
     }
-    currentInputPin = "";
   } else if (key == 'C') {
     currentInputPin = "";
-    display("PIN DIHAPUS");
-    delay(400);
-    showReadyState();
+    showTemporaryMessage("PIN dihapus");
   } else if (isdigit(key) && currentInputPin.length() < 8) {
     currentInputPin += key;
-    display(("PIN: " + currentInputPin).c_str());
+    String masked;
+    for (uint8_t i = 0; i < currentInputPin.length(); i++) masked += '*';
+    display("Masukkan PIN:", masked.c_str());
   }
 }
 
-/**
- * Reads RFID cards for offline verification or RFID capture mode.
- * In capture mode, times out after 30 seconds of inactivity.
- */
-void handleRFID() {
+static void handleRFID() {
   if (isAccessGranted || digitalRead(config.reedSwitchPin) == HIGH) return;
 
-  if (isRfidCaptureMode && rfidCaptureStartedAt > 0 &&
-      millis() - rfidCaptureStartedAt > 30000) {
-    display("WAKTU HABIS", "Capture timeout.");
-    delay(300);
+  if (isRfidCaptureMode && rfidCaptureStartedAt > 0 && millis() - rfidCaptureStartedAt > 30000) {
+    display("Waktu habis", "Coba lagi");
+    delay(400);
     stopRfidCaptureMode();
     return;
   }
 
-  if (!isRfidCaptureMode) {
-    if (serverOnline) return;
-    if (mfrc522.PICC_IsNewCardPresent() && mfrc522.PICC_ReadCardSerial()) {
-      String uid = "";
-      for (uint8_t i = 0; i < mfrc522.uid.size; i++) {
-        if (mfrc522.uid.uidByte[i] < 0x10) uid += "0";
-        uid += String(mfrc522.uid.uidByte[i], HEX);
-      }
-      mfrc522.PICC_HaltA();
-      mfrc522.PCD_StopCrypto1();
-      verifyRFIDOffline(uid);
-    }
+  if (isRfidCaptureMode && !serverOnline) {
+    stopRfidCaptureMode("Mode offline", "Capture batal");
     return;
   }
 
-  if (mfrc522.PICC_IsNewCardPresent() && mfrc522.PICC_ReadCardSerial()) {
-    String uid = "";
-    for (uint8_t i = 0; i < mfrc522.uid.size; i++) {
-      if (mfrc522.uid.uidByte[i] < 0x10) uid += "0";
-      uid += String(mfrc522.uid.uidByte[i], HEX);
-    }
-    mfrc522.PICC_HaltA();
-    mfrc522.PCD_StopCrypto1();
-    display("UID DITERIMA", uid.c_str());
-    triggerBuzzer(100, 2);
-    delay(200);
+  if (!mfrc522.PICC_IsNewCardPresent() || !mfrc522.PICC_ReadCardSerial()) return;
 
-    if (sendCapturedRfidToBackend(uid)) stopRfidCaptureMode("KIRIM SUKSES", "Ke server.");
-    else                                stopRfidCaptureMode("KIRIM GAGAL",  "Offline?");
+  String uid;
+  for (uint8_t i = 0; i < mfrc522.uid.size; i++) {
+    if (mfrc522.uid.uidByte[i] < 0x10) uid += '0';
+    uid += String(mfrc522.uid.uidByte[i], HEX);
+  }
+  mfrc522.PICC_HaltA();
+  mfrc522.PCD_StopCrypto1();
+  uid = normalizeValue(uid);
+
+  if (isRfidCaptureMode) {
+    display("UID diterima", uid.c_str());
+    triggerBuzzer(100, 2);
+    delay(500);
+    if (WiFi.status() == WL_CONNECTED) {
+      String response;
+      int code = httpPostJson(config.urlRfidCapture(), String("{\"rfid_code\":\"") + sanitizeForJson(uid) + "\"}", &response, 5000);
+      if (code == 200) stopRfidCaptureMode("Kirim berhasil", "Ke server");
+      else stopRfidCaptureMode("Kirim gagal", "Periksa koneksi");
+    } else {
+      stopRfidCaptureMode("Kirim gagal", "Periksa koneksi");
+    }
+  } else if (serverOnline) {
+    showTemporaryMessage("Server online", "RFID nonaktif");
+  } else {
+    ResidentCacheItem resident;
+    bool found = false;
+    for (uint8_t i = 0; i < residentCacheCount; i++) {
+      if (residentCache[i].rfidCode == uid) {
+        resident = residentCache[i];
+        found = true;
+        break;
+      }
+    }
+
+    if (found) {
+      enqueueOfflineLog(resident.residentId, "RFID", true, 100);
+      isAccessGranted = true;
+      setRelay(false);
+      display("Kunci: Terbuka", "RFID diterima");
+      triggerBuzzer(180, 3, 80);
+    } else {
+      enqueueOfflineLog("", "RFID", false, 0);
+      display("Akses ditolak", "Kartu tidak dikenal");
+      triggerBuzzer(700, 2, 120);
+    }
+    delay(1200);
+    showReadyState();
   }
 }
 
-/**
- * Handles the interior door exit button (INPUT_PULLUP: LOW = pressed).
- */
-void handleDoorExit() {
-  if (isAccessGranted || digitalRead(config.doorExitPin) == LOW) return;
+static void handleDoorExit() {
+  if (isAccessGranted || digitalRead(config.doorExitPin) == HIGH) return;
 
-  enqueueOfflineLog("", "EXIT", true, 100);
+  enqueueOfflineLog("", "EXIT_BUTTON", true, 100);
   isAccessGranted = true;
-  digitalWrite(config.relayPin, LOW);
-  display("EXIT: TERBUKA", "Kunci terbuka");
-  triggerBuzzer(200, 2, 100);
-
-  if (serverOnline) updateGateStatus(false);
-
-  delay(200);
+  setRelay(false);
+  display("Pintu keluar", "Kunci: Terbuka");
+  triggerBuzzer(180, 2, 80);
+  updateGateStatus(false);
+  delay(500);
   showReadyState();
 }
-
-
-// ============================================================================
-// INITIALIZATION & MAIN LOOP
-// ============================================================================
 
 void setup() {
   Serial.begin(115200);
   prefs.begin("smartstay", false);
   deviceId = makeDeviceId();
 
-  loadResidentCacheFromPrefs();
-  loadPendingLogsFromPrefs();
+  String residentRaw = prefs.getString("resident_cache", "");
+  if (residentRaw.length() > 0) loadResidentCacheFromText(residentRaw);
+
+  pendingLogCount = 0;
+  String pendingRaw = prefs.getString("pending_logs", "");
+  pendingRaw.replace("\r", "");
+  pendingRaw.trim();
+
+  int start = 0;
+  while (start < (int)pendingRaw.length() && pendingLogCount < maxPendingLogs) {
+    int end = pendingRaw.indexOf('\n', start);
+    String line = (end >= 0) ? pendingRaw.substring(start, end) : pendingRaw.substring(start);
+    line.trim();
+    if (line.length() > 0) {
+      String parts[5];
+      if (splitRecord(line, parts, 5)) {
+        pendingLogs[pendingLogCount].sourceLogId = parts[0].toInt();
+        pendingLogs[pendingLogCount].residentId = parts[1];
+        pendingLogs[pendingLogCount].method = parts[2];
+        pendingLogs[pendingLogCount].granted = (parts[3] == "1");
+        pendingLogs[pendingLogCount].similarity = parts[4].toInt();
+        pendingLogCount++;
+      }
+    }
+    if (end < 0) break;
+    start = end + 1;
+  }
+
+  nextOfflineLogId = prefs.getInt("next_log_id", 1);
+  if (nextOfflineLogId < 1) nextOfflineLogId = 1;
+  loadPendingGateStatus();
 
   lcd.init();
   lcd.backlight();
-  display("  SISTEM SIAP  ");
+  display("Sistem siap");
 
   SPI.begin(config.sck, config.miso, config.mosi, config.rfidSda);
   mfrc522.PCD_Init();
+  pinMode(config.buzzerPin, OUTPUT);
+  pinMode(config.relayPin, OUTPUT);
+  pinMode(config.doorExitPin, INPUT_PULLUP);
 
-  pinMode(config.buzzerPin,    OUTPUT);
-  pinMode(config.reedSwitchPin, INPUT_PULLUP);
-  pinMode(config.relayPin,     OUTPUT);
-  pinMode(config.doorExitPin,  INPUT_PULLUP);
   digitalWrite(config.buzzerPin, LOW);
-  digitalWrite(config.relayPin,  HIGH);
+  setRelay(true);
 
-  display("Koneksi WiFi...");
+  display("Hubungkan WiFi");
   WiFi.begin(config.ssid, config.pass);
   unsigned long wifiStart = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - wifiStart < 15000) {
+    while (WiFi.status() != WL_CONNECTED && millis() - wifiStart < 15000) {
     delay(250);
-    triggerBuzzer(50, 1);
+    triggerBuzzer(40, 1);
   }
 
   if (WiFi.status() == WL_CONNECTED) {
     refreshServerState();
-    display("KUNCI: TERKUNCI", serverOnline ? "Online: A:FACE" : "Offline: B:PIN");
-    delay(800);
-  } else {
-    setServerOffline();
+    display("Kunci: Terkunci", serverOnline ? "A: Wajah" : "B: PIN RFID");
+    delay(1000);
   }
 
   showReadyState();
-  triggerBuzzer(100, 2, 100);
+  triggerBuzzer(80, 2, 80);
 }
 
 void loop() {
-  // Refresh server state every 30 seconds to minimize blocking HTTP in main loop
   if (millis() - lastServerCheck > 30000) {
-    lastServerCheck      = millis();
-    bool prevOnline      = serverOnline;
+    lastServerCheck = millis();
+    bool prevOnline = serverOnline;
     refreshServerState();
-    if (serverOnline != prevOnline) showReadyState();
+    if (serverOnline != prevOnline) {
+      showReadyState();
+      if (serverOnline) {
+        if (pendingLogCount > 0) {
+          lastSyncAttempt = millis();
+          syncPendingLogsToServer();
+        }
+        if (pendingGateUpdate) {
+          updateGateStatus(pendingGateLocked);
+        }
+      }
+    }
   }
 
-  // Attempt log sync every 10 seconds when online and queue is non-empty
+  if (serverOnline && millis() - lastGateSyncCheck > 5000) {
+    lastGateSyncCheck = millis();
+    syncGateStatusFromServer();
+  }
+
   if (serverOnline && pendingLogCount > 0 && millis() - lastSyncAttempt > 10000) {
     lastSyncAttempt = millis();
     syncPendingLogsToServer();
+  }
+
+  if (serverOnline && pendingGateUpdate && millis() - lastSyncAttempt > 10000) {
+    // retry pending gate update (rate-limited together with log sync)
+    updateGateStatus(pendingGateLocked);
   }
 
   monitorGate();

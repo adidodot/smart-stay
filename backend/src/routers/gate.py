@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Body, HTTPException, status
-from sqlalchemy import select, update
+import asyncio
 
 from database import DBSession
+from fastapi import APIRouter, Body, HTTPException, status
 from models import Gate
+from sqlalchemy import select, update
+from ws import manager
 
 router = APIRouter(
     prefix="/gate",
@@ -45,6 +47,17 @@ async def update_gate_status(
         db.execute(stmt)
         db.commit()
 
+        # Broadcast gate status update to connected websocket clients
+        try:
+            asyncio.create_task(
+                manager.broadcast_json(
+                    {"type": "gate.status", "data": {"locked": is_locked}}
+                )
+            )
+        except Exception:
+            # non-fatal: ignore broadcast errors
+            pass
+
         return {"locked": is_locked}
     except HTTPException:
         raise
@@ -53,4 +66,26 @@ async def update_gate_status(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Gagal mengupdate status gerbang: {str(e)}",
+        )
+
+
+@router.get(
+    path="/status",
+    description="Ambil status penguncian gerbang saat ini.",
+)
+async def get_gate_status(db: DBSession) -> dict[str, bool]:
+    try:
+        gate: Gate | None = db.execute(select(Gate).limit(1)).scalar_one_or_none()
+        if not gate:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Gerbang tidak ditemukan dalam sistem.",
+            )
+        return {"locked": gate.locked}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Gagal mengambil status gerbang: {str(e)}",
         )

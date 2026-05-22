@@ -2,6 +2,7 @@ import { cn } from "@/lib/utils";
 import { CheckCircle2, Clock, UserCheck, XCircle } from "lucide-react";
 import { type FC } from "react";
 import type { DashboardData, SummaryCardProps } from "../types";
+import { GateStatusCard } from "./GateStatusCard";
 
 const Card: FC<SummaryCardProps> = ({
   label,
@@ -72,6 +73,7 @@ export const SummaryCards: FC<{ data: DashboardData }> = ({ data }) => {
       {cards.map((card, i) => (
         <Card key={i} {...card} />
       ))}
+      <GateStatusCard />
     </div>
   );
 };
