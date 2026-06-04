@@ -2,17 +2,19 @@ from pathlib import Path
 from typing import Sequence
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import or_, select
 
 from database import DBSession
 from models import FaceEmbedding, Resident
 from schemas import CreateResidentRequest, ResidentResponse, UpdateResidentRequest
+from utils import get_current_admin
 
 router: APIRouter = APIRouter(
     prefix="/residents",
     tags=["Residents"],
+    dependencies=[Depends(get_current_admin)],
 )
 
 
@@ -36,16 +38,15 @@ async def get_residents(
 async def create_resident(
     db: DBSession, create_resident_request: CreateResidentRequest
 ) -> Resident:
-    # Single query to check all duplicate constraints
+    # Single query to check all duplicate constraints (room_number tidak dicek karena tidak unik)
     duplicate_check: Resident | None = db.execute(
         select(Resident).where(
             or_(
                 Resident.rfid_code == create_resident_request.rfid_code,
                 Resident.pin == create_resident_request.pin,
-                Resident.room_number == create_resident_request.room_number,
             )
         )
-    ).scalar_one_or_none()
+    ).scalars().first()
 
     if duplicate_check:
         # Determine which field caused the conflict
@@ -54,15 +55,10 @@ async def create_resident(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Kode RFID sudah digunakan oleh penghuni lain.",
             )
-        elif duplicate_check.pin == create_resident_request.pin:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="PIN sudah digunakan oleh penghuni lain.",
-            )
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Nomor kamar sudah digunakan oleh penghuni lain.",
+                detail="PIN sudah digunakan oleh penghuni lain.",
             )
 
     new_resident: Resident = Resident(**create_resident_request.model_dump())
@@ -130,20 +126,18 @@ async def update_resident(
     # Validate uniqueness constraints for fields being updated
     data_to_update = update_resident_request.model_dump(exclude_unset=True)
 
-    # Check all unique constraints with single query if updating relevant fields
-    if any(field in data_to_update for field in ["rfid_code", "pin", "room_number"]):
+    # Check unique constraints (room_number tidak dicek karena tidak unik)
+    if any(field in data_to_update for field in ["rfid_code", "pin"]):
         constraints = []
 
         if "rfid_code" in data_to_update:
             constraints.append(Resident.rfid_code == data_to_update["rfid_code"])
         if "pin" in data_to_update:
             constraints.append(Resident.pin == data_to_update["pin"])
-        if "room_number" in data_to_update:
-            constraints.append(Resident.room_number == data_to_update["room_number"])
 
         duplicate_check: Resident | None = db.execute(
             select(Resident).where(or_(*constraints) & (Resident.id != resident_id))
-        ).scalar_one_or_none()
+        ).scalars().first()
 
         if duplicate_check:
             # Determine which field caused the conflict
@@ -155,17 +149,10 @@ async def update_resident(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Kode RFID sudah digunakan oleh penghuni lain.",
                 )
-            elif (
-                "pin" in data_to_update and duplicate_check.pin == data_to_update["pin"]
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="PIN sudah digunakan oleh penghuni lain.",
-                )
             else:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Nomor kamar sudah digunakan oleh penghuni lain.",
+                    detail="PIN sudah digunakan oleh penghuni lain.",
                 )
 
     for key, value in data_to_update.items():

@@ -1,9 +1,8 @@
 import { DashboardFeature } from "@/features/dashboard";
-import { getDashboardData } from "@/features/dashboard/api";
 import type { Route } from "./+types/dashboard";
 
 export async function loader({}: Route.LoaderArgs) {
-  return await getDashboardData();
+  return null;
 }
 
 export const meta = ({}: Route.MetaArgs) => {

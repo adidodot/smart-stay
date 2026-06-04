@@ -1,11 +1,11 @@
 import { type CreateResidentRequest, type Resident } from "@/types";
-import { PlusCircle } from "lucide-react";
-import { type FC, useState } from "react";
-import { useLoaderData, useRevalidator } from "react-router";
+import { Loader2, PlusCircle, ServerOff } from "lucide-react";
+import { type FC, useEffect, useState } from "react";
 import {
   createResident,
   deleteResident,
   getResidentDetail,
+  getResidents,
   updateResident,
 } from "./api";
 import { ResidentDetail } from "./components/ResidentDetail";
@@ -14,8 +14,9 @@ import { ResidentForm } from "./components/ResidentForm";
 import { ResidentTable } from "./components/ResidentTable";
 
 export const ResidentFeature: FC = () => {
-  const initialData: Resident[] = (useLoaderData() as Resident[]) ?? [];
-  const revalidator = useRevalidator();
+  const [initialData, setInitialData] = useState<Resident[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isOffline, setIsOffline] = useState(false);
 
   // Hapus state isFormOpen, cukup gunakan viewMode
   const [viewMode, setViewMode] = useState<"table" | "form" | "detail">(
@@ -25,6 +26,27 @@ export const ResidentFeature: FC = () => {
     Resident | undefined
   >(undefined);
   const [searchQuery, setSearchQuery] = useState<string>("");
+
+  const fetchData = async () => {
+    setIsLoading(true);
+    setIsOffline(false);
+    try {
+      const result = await getResidents();
+      if (result === null) {
+        setIsOffline(true);
+      } else {
+        setInitialData(result);
+      }
+    } catch (e) {
+      setIsOffline(true);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData();
+  }, []);
 
   const filteredData: Resident[] = initialData.filter((res: Resident) => {
     if (!res) return false;
@@ -58,7 +80,7 @@ export const ResidentFeature: FC = () => {
       }
 
       handleCloseForm();
-      revalidator.revalidate();
+      fetchData(); // Refresh data after save
     } catch (error) {
       alert(
         "Gagal memproses data penghuni. Error: " + (error as Error).message,
@@ -84,11 +106,34 @@ export const ResidentFeature: FC = () => {
 
     try {
       await deleteResident(id);
-      revalidator.revalidate();
+      fetchData(); // Refresh data after delete
     } catch (error) {
       alert("Gagal menghapus data: " + (error as Error).message);
     }
   };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-slate-50">
+        <div className="flex flex-col items-center gap-4 text-slate-400">
+          <Loader2 size={48} className="animate-spin text-emerald-500" />
+          <p className="text-sm font-medium">Memuat data penghuni…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isOffline) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-slate-50">
+        <div className="flex flex-col items-center gap-4 text-slate-400">
+          <ServerOff size={48} className="text-slate-300" />
+          <p className="text-base font-semibold text-slate-600">Server tidak tersedia</p>
+          <p className="text-sm text-slate-400">Pastikan server backend sudah berjalan.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 bg-slate-50 min-h-screen space-y-6">

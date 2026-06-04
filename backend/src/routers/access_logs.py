@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Sequence
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import joinedload
 
@@ -16,6 +16,7 @@ from schemas import (
     BulkAccessLogSyncRequest,
     BulkAccessLogSyncResponse,
 )
+from utils import get_current_admin
 
 router = APIRouter(
     prefix="/access-logs",
@@ -30,6 +31,7 @@ router = APIRouter(
 )
 async def get_access_logs(
     db: DBSession,
+    _: None = Depends(get_current_admin),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     method: AccessMethodEnum | None = None,
@@ -56,7 +58,11 @@ async def get_access_logs(
     description="Mendapatkan detail log akses berdasarkan ID, termasuk informasi penghuni jika tersedia.",
     response_model=AccessLogResponse,
 )
-async def get_access_log(db: DBSession, access_log_id: UUID) -> AccessLog:
+async def get_access_log(
+    db: DBSession,
+    access_log_id: UUID,
+    _: None = Depends(get_current_admin),
+) -> AccessLog:
     stmt = (
         select(AccessLog)
         .options(joinedload(AccessLog.resident))

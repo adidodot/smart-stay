@@ -1,7 +1,7 @@
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
 
 from config import settings
@@ -12,11 +12,12 @@ from schemas import (
     FaceEmbeddingResponse,
     FaceEmbeddingResult,
 )
-from utils import extract_embedding, read_upload_file_to_numpy, save_image_to_disk
+from utils import extract_embedding, get_current_admin, read_upload_file_to_numpy, save_image_to_disk
 
 router: APIRouter = APIRouter(
     prefix="/residents/{resident_id}/face-embeddings",
     tags=["Face Embeddings"],
+    dependencies=[Depends(get_current_admin)],
 )
 
 

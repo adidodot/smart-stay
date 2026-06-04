@@ -33,7 +33,9 @@ export const ResidentTable: FC<ResidentTableProps> = ({
                 className="hover:bg-slate-50/50 transition-colors"
               >
                 <td className="py-3 font-medium text-gray-800">{res.name}</td>
-                <td className="py-3 text-gray-600">{res.room_number}</td>
+                <td className="py-3 text-gray-600">
+                  {res.room_number !== null ? `Kamar ${res.room_number}` : <span className="text-gray-400 italic">Tanpa Kamar</span>}
+                </td>
                 <td className="py-3 text-gray-600">{res.phone}</td>
                 <td className="py-3">
                   <div className="flex items-center gap-2">

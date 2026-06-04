@@ -27,7 +27,7 @@ export const ResidentForm: FC<ResidentFormProps> = ({
   const [formData, setFormData] = useState<CreateResidentRequest>({
     name: initialData?.name ?? "",
     phone: initialData?.phone ?? "",
-    room_number: initialData?.room_number ?? 1,
+    room_number: initialData?.room_number ?? null,
     rfid_code: "",
     pin: "",
   });
@@ -122,6 +122,10 @@ export const ResidentForm: FC<ResidentFormProps> = ({
     }));
   };
 
+  const handleRoomChange = (value: number | null): void => {
+    setFormData((prev) => ({ ...prev, room_number: value }));
+  };
+
   return (
     <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-6 space-y-6 animate-in fade-in duration-300">
       <div className="flex justify-between items-center border-b border-gray-100 pb-4">
@@ -179,19 +183,46 @@ export const ResidentForm: FC<ResidentFormProps> = ({
             />
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2 md:col-span-2">
             <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
               <DoorOpen size={16} className="text-emerald-600" /> Nomor Kamar
             </label>
-            <input
-              required
-              name="room_number"
-              type="number"
-              min={1}
-              value={formData.room_number}
-              onChange={handleChange}
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all text-sm"
-            />
+            <div className="flex flex-wrap gap-2">
+              {/* Opsi: Tanpa Kamar (null) */}
+              <button
+                type="button"
+                id="room-none"
+                onClick={() => handleRoomChange(null)}
+                className={`px-4 py-2 rounded-lg border text-sm font-semibold transition-all ${
+                  formData.room_number === null
+                    ? "bg-emerald-600 border-emerald-600 text-white shadow-md shadow-emerald-100"
+                    : "border-gray-200 text-gray-500 hover:border-emerald-400 hover:text-emerald-600 bg-white"
+                }`}
+              >
+                Tanpa Kamar
+              </button>
+              {/* Opsi kamar 1–6 */}
+              {[1, 2, 3, 4, 5, 6].map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  id={`room-${num}`}
+                  onClick={() => handleRoomChange(num)}
+                  className={`w-12 h-10 rounded-lg border text-sm font-semibold transition-all ${
+                    formData.room_number === num
+                      ? "bg-emerald-600 border-emerald-600 text-white shadow-md shadow-emerald-100"
+                      : "border-gray-200 text-gray-500 hover:border-emerald-400 hover:text-emerald-600 bg-white"
+                  }`}
+                >
+                  {num}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-gray-400">
+              {formData.room_number === null
+                ? "Penghuni belum memiliki kamar yang ditetapkan."
+                : `Kamar ${formData.room_number} dipilih.`}
+            </p>
           </div>
 
           {/* RFID Code: Hanya muncul jika BUKAN mode edit */}

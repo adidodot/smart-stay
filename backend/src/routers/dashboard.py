@@ -3,14 +3,17 @@ from typing import Any
 
 import models
 from database import DBSession
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from schemas import DashboardStatsResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import selectinload
 
+from utils import get_current_admin
+
 router = APIRouter(
     prefix="/dashboard",
     tags=["Dashboard"],
+    dependencies=[Depends(get_current_admin)],
 )
 
 

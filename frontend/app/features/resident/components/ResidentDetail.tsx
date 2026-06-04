@@ -131,7 +131,7 @@ export const ResidentDetail: FC<ResidentDetailProps> = ({
             />
             <InfoItem
               label="Nomor Kamar"
-              value={`Kamar No. ${resident.room_number}`}
+              value={resident.room_number !== null ? `Kamar No. ${resident.room_number}` : "Tanpa Kamar"}
               icon={<DoorOpen size={12} />}
             />
             <InfoItem

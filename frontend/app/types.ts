@@ -13,13 +13,13 @@ export interface Base {
 export interface Resident extends Base {
   name: string;
   phone: string;
-  room_number: number;
+  room_number: number | null;
 }
 
 export interface CreateResidentRequest {
   name: string;
   phone: string;
-  room_number: number;
+  room_number: number | null;
   rfid_code: string;
   pin: string;
 }

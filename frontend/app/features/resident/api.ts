@@ -1,3 +1,4 @@
+import { authFetch } from "@/lib/auth";
 import { type CreateResidentRequest, type Resident } from "@/types";
 
 const BASE_API_URL: string = import.meta.env.VITE_API_URL;
@@ -8,29 +9,22 @@ export interface RfidCaptureEvent {
   captured_at: string | null;
 }
 
-export async function getResidents(): Promise<Resident[]> {
-  const response = await fetch(`${BASE_API_URL}/residents`);
-
-  if (!response.ok) {
-    throw new Error("Gagal mengambil data penghuni dari server");
-  }
-
+export async function getResidents(): Promise<Resident[] | null> {
+  const response = await authFetch(`${BASE_API_URL}/residents`);
+  if (!response || !response.ok) return null;
   return response.json();
 }
 
 export const createResident = async (
   payload: CreateResidentRequest,
 ): Promise<Resident> => {
-  const response: Response = await fetch(`${BASE_API_URL}/residents`, {
+  const response = await authFetch(`${BASE_API_URL}/residents`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
     body: JSON.stringify(payload),
   });
 
-  if (!response.ok) {
-    const errorData = await response.json();
+  if (!response || !response.ok) {
+    const errorData = response ? await response.json() : {};
     throw new Error(errorData.detail || "Gagal membuat data penghuni");
   }
 
@@ -41,14 +35,13 @@ export const updateResident = async (
   id: string,
   payload: CreateResidentRequest,
 ): Promise<Resident> => {
-  const response: Response = await fetch(`${BASE_API_URL}/residents/${id}`, {
+  const response = await authFetch(`${BASE_API_URL}/residents/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
 
-  if (!response.ok) {
-    const errorData = await response.json();
+  if (!response || !response.ok) {
+    const errorData = response ? await response.json() : {};
     throw new Error(errorData.detail || "Gagal memperbarui data penghuni");
   }
 
@@ -56,21 +49,21 @@ export const updateResident = async (
 };
 
 export const deleteResident = async (id: string): Promise<void> => {
-  const response: Response = await fetch(`${BASE_API_URL}/residents/${id}`, {
+  const response = await authFetch(`${BASE_API_URL}/residents/${id}`, {
     method: "DELETE",
   });
 
-  if (!response.ok) {
-    const errorData = await response.json();
+  if (!response || !response.ok) {
+    const errorData = response ? await response.json() : {};
     throw new Error(errorData.detail || "Gagal menghapus data penghuni");
   }
 };
 
 export const getResidentDetail = async (id: string): Promise<Resident> => {
-  const response: Response = await fetch(`${BASE_API_URL}/residents/${id}`);
+  const response = await authFetch(`${BASE_API_URL}/residents/${id}`);
 
-  if (!response.ok) {
-    const errorData = await response.json();
+  if (!response || !response.ok) {
+    const errorData = response ? await response.json() : {};
     throw new Error(errorData.detail || "Penghuni tidak ditemukan.");
   }
 
@@ -78,12 +71,12 @@ export const getResidentDetail = async (id: string): Promise<Resident> => {
 };
 
 export const getFaceEmbeddings = async (residentId: string): Promise<any[]> => {
-  const response: Response = await fetch(
+  const response = await authFetch(
     `${BASE_API_URL}/residents/${residentId}/face-embeddings`,
   );
 
-  if (!response.ok) {
-    const errorData = await response.json();
+  if (!response || !response.ok) {
+    const errorData = response ? await response.json() : {};
     throw new Error(errorData.detail || "Gagal mengambil data sampel wajah.");
   }
 
@@ -94,15 +87,15 @@ export const deleteFaceEmbedding = async (
   residentId: string,
   embeddingId: string,
 ): Promise<void> => {
-  const response: Response = await fetch(
+  const response = await authFetch(
     `${BASE_API_URL}/residents/${residentId}/face-embeddings/${embeddingId}`,
     {
       method: "DELETE",
     },
   );
 
-  if (!response.ok) {
-    const errorData = await response.json();
+  if (!response || !response.ok) {
+    const errorData = response ? await response.json() : {};
     throw new Error(errorData.detail || "Gagal menghapus sampel wajah.");
   }
 };
@@ -117,7 +110,7 @@ export const uploadFaceSamples = async (
     formData.append("files", file);
   });
 
-  const response: Response = await fetch(
+  const response = await authFetch(
     `${BASE_API_URL}/residents/${residentId}/face-embeddings`,
     {
       method: "POST",
@@ -125,8 +118,8 @@ export const uploadFaceSamples = async (
     },
   );
 
-  if (!response.ok) {
-    const errorData = await response.json();
+  if (!response || !response.ok) {
+    const errorData = response ? await response.json() : {};
     throw new Error(errorData.detail || "Gagal mengunggah sampel wajah.");
   }
 

@@ -12,7 +12,7 @@ class CreateResidentRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=100)
     phone: str = Field(..., min_length=10, max_length=20, pattern=r"^[0-9]+$")
-    room_number: int = Field(..., gt=0)
+    room_number: int | None = Field(None, gt=0)
     rfid_code: str = Field(..., min_length=8, max_length=20, pattern=r"^[0-9A-Fa-f]+$")
     pin: str = Field(..., min_length=4, max_length=8)
 
@@ -32,7 +32,7 @@ class ResidentResponse(BaseModel):
     id: UUID
     name: str
     phone: str
-    room_number: int
+    room_number: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -41,7 +41,7 @@ class ResidentDeviceCacheResponse(BaseModel):
     """Schema untuk data penghuni yang dikirim ke perangkat ESP32 untuk cache offline."""
 
     id: UUID
-    room_number: int
+    room_number: int | None = None
     rfid_code: str
     pin: str
 

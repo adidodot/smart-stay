@@ -58,10 +58,10 @@ class Resident(Base):
 
     name: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     phone: Mapped[str] = mapped_column(String(20), nullable=False)
-    room_number: Mapped[int] = mapped_column(
+    room_number: Mapped[int | None] = mapped_column(
         Integer,
-        unique=True,
-        nullable=False,
+        unique=False,
+        nullable=True,
         index=True,
     )
     rfid_code: Mapped[str] = mapped_column(
